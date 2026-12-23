@@ -8,9 +8,8 @@ image:
   repository: ghcr.io/pocket-id/pocket-id
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
+  # The default image is distroless; use e.g. "v3.3.0-debian" if you need a shell.
   tag: ""
-  # Use the distroless variant: smaller attack surface, non-root by default.
-  distroless: true
 
 imagePullSecrets: []
 nameOverride: ""
@@ -78,7 +77,9 @@ httpRoute:
         type: PathPrefix
         value: /
 
-# Persistent storage for /app/data (database, uploads, GeoIP DB).
+# Persistent storage for /app/data (database, uploads).
+# /app/cache (GeoIP DB, default profile pictures) is always an emptyDir, as
+# Pocket ID can recreate everything in it.
 persistence:
   enabled: true
   storageClass: ""
@@ -92,7 +93,8 @@ config:
   # Full external URL where Pocket ID is accessible (required for OIDC redirects).
   appUrl: "http://localhost:1411"
 
-  # Set to true when running behind a reverse proxy/ingress that terminates TLS.
+  # Set to true when running behind a reverse proxy/ingress that terminates TLS,
+  # or to a comma-separated string of trusted proxy IPs/CIDRs.
   trustProxy: false
 
   # Disable the 24-hour heartbeat that reports instance count to pocket-id.org.
@@ -100,10 +102,8 @@ config:
   # Disable outbound GitHub requests for version checks.
   versionCheckDisabled: true
 
-  allowUserSignups: "disabled" # disabled | withToken | open
-  # Session timeout in minutes.
-  sessionDuration: 60
-  emailsVerified: false
+  # Allow plain http:// callback URLs for hosts other than localhost.
+  allowInsecureCallbackUrls: false
 
   logLevel: "info"
   logJson: false
@@ -112,18 +112,29 @@ config:
 
   disableRateLimiting: false
 
+  # Configure app settings only through environment variables, not in the UI.
   uiConfigDisabled: false
-  appName: "Pocket ID"
-  accentColor: "default"
-  disableAnimations: false
 
-  emailLoginNotificationEnabled: false
-  emailVerificationEnabled: false
+  # App settings. A value set here always overrides the one saved in the UI and
+  # locks that field. Leave empty to manage the setting in the UI.
+  appName: ""
+  allowUserSignups: "" # disabled | withToken | open
+  # Session timeout in minutes.
+  sessionDuration: ""
+  emailsVerified: ""
+  emailVerification: "" # disabled | optional | required
+  # Only read once, while upgrading a v2 database. Afterwards, each user decides
+  # in their own preferences.
+  emailLoginNotificationEnabled: ""
 
+  # filesystem | database (s3 is selected by s3.enabled)
   fileBackend: "filesystem"
 
+  # Export traces with OTLP. Configure the endpoint through extraEnv
+  # (OTEL_EXPORTER_OTLP_ENDPOINT).
   tracingEnabled: false
   metricsEnabled: false
+  # otlp | prometheus | console (only used when metricsEnabled, defaults to otlp).
   # Set to "prometheus" to expose a Prometheus scrape endpoint.
   otelMetricsExporter: ""
   # Host/port for the Prometheus metrics server (only used when metricsEnabled).
@@ -136,16 +147,19 @@ config:
     port: ""
     from: ""
     user: ""
-    # none | starttls | tls
-    tls: "none"
-    skipCertVerify: false
+    # none | starttls | tls (empty: managed in the UI)
+    tls: ""
+    # Empty: managed in the UI
+    skipCertVerify: ""
 
   ldap:
     enabled: false
     url: ""
     bindDn: ""
     base: ""
-    softDeleteUsers: false
+    # Disable users removed from LDAP instead of deleting them.
+    # Empty: managed in the UI (Pocket ID defaults to true)
+    softDeleteUsers: ""
 
   s3:
     enabled: false
@@ -187,23 +201,23 @@ resources:
   limits:
     memory: 256Mi
 
+# /livez responds as soon as the process runs, also during a long database
+# upgrade, so the pod is not killed in the middle of one.
 livenessProbe:
-  exec:
-    command:
-      - /app/pocket-id
-      - healthcheck
+  httpGet:
+    path: /livez
+    port: http
   initialDelaySeconds: 10
-  periodSeconds: 90
+  periodSeconds: 30
   timeoutSeconds: 5
   failureThreshold: 3
 
 readinessProbe:
-  exec:
-    command:
-      - /app/pocket-id
-      - healthcheck
+  httpGet:
+    path: /healthz
+    port: http
   initialDelaySeconds: 5
-  periodSeconds: 30
+  periodSeconds: 10
   timeoutSeconds: 5
   failureThreshold: 3
 

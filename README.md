@@ -19,8 +19,6 @@ Create the `my-values.yaml` file:
 config:
   appUrl: "https://auth.example.com"
   trustProxy: true
-  allowUserSignups: "disabled"   # disabled | withToken | open
-  sessionDuration: 60            # minutes
 
 secret:
   existingSecret: "pocket-id"

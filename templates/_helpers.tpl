@@ -70,13 +70,39 @@ Uses an existing secret when specified, otherwise the release-scoped name.
 {{- end }}
 
 {{/*
-Full image reference, with optional -distroless suffix.
+Full image reference.
 */}}
 {{- define "pocket-id.image" -}}
-{{- $tag := .Values.image.tag | default .Chart.AppVersion }}
-{{- if .Values.image.distroless }}
-{{- printf "%s:%s-distroless" .Values.image.repository $tag }}
-{{- else }}
-{{- printf "%s:%s" .Values.image.repository $tag }}
+{{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}
+{{- end }}
+
+{{/*
+Container environment variable that is omitted when its value is null or empty.
+false and 0 count as set. Expects a list of name and value.
+*/}}
+{{- define "pocket-id.optionalEnv" -}}
+{{- $value := index . 1 }}
+{{- if not (or (kindIs "invalid" $value) (eq (toString $value) "")) }}
+            - name: {{ index . 0 }}
+              value: {{ $value | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+Reject values that were removed for Pocket ID v3, instead of silently ignoring them.
+This also catches --reuse-values, which would carry over the old chart defaults.
+*/}}
+{{- define "pocket-id.validateValues" -}}
+{{- $hint := "See the upgrade notes in the README. If you did not set it yourself, upgrade without --reuse-values." }}
+{{- if hasKey .Values.config "emailVerificationEnabled" }}
+{{- fail (printf "config.emailVerificationEnabled was removed, use config.emailVerification (disabled, optional or required). %s" $hint) }}
+{{- end }}
+{{- range list "accentColor" "disableAnimations" }}
+{{- if hasKey $.Values.config . }}
+{{- fail (printf "config.%s was removed, Pocket ID v3 no longer supports it. %s" . $hint) }}
+{{- end }}
+{{- end }}
+{{- if hasKey .Values.image "distroless" }}
+{{- fail (printf "image.distroless was removed, the default image is distroless now. For a shell, set image.tag to a -debian tag. %s" $hint) }}
 {{- end }}
 {{- end }}

@@ -1,3 +1,4 @@
+{{- include "pocket-id.validateValues" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,12 +56,8 @@ spec:
               value: {{ .Values.config.analyticsDisabled | quote }}
             - name: VERSION_CHECK_DISABLED
               value: {{ .Values.config.versionCheckDisabled | quote }}
-            - name: ALLOW_USER_SIGNUPS
-              value: {{ .Values.config.allowUserSignups | quote }}
-            - name: SESSION_DURATION
-              value: {{ .Values.config.sessionDuration | quote }}
-            - name: EMAILS_VERIFIED
-              value: {{ .Values.config.emailsVerified | quote }}
+            - name: ALLOW_INSECURE_CALLBACK_URLS
+              value: {{ .Values.config.allowInsecureCallbackUrls | quote }}
             - name: LOG_LEVEL
               value: {{ .Values.config.logLevel | quote }}
             - name: LOG_JSON
@@ -69,31 +66,32 @@ spec:
               value: {{ .Values.config.auditLogRetentionDays | quote }}
             - name: DISABLE_RATE_LIMITING
               value: {{ .Values.config.disableRateLimiting | quote }}
-            - name: APP_NAME
-              value: {{ .Values.config.appName | quote }}
-            - name: ACCENT_COLOR
-              value: {{ .Values.config.accentColor | quote }}
-            - name: DISABLE_ANIMATIONS
-              value: {{ .Values.config.disableAnimations | quote }}
             - name: UI_CONFIG_DISABLED
               value: {{ .Values.config.uiConfigDisabled | quote }}
-            - name: EMAIL_LOGIN_NOTIFICATION_ENABLED
-              value: {{ .Values.config.emailLoginNotificationEnabled | quote }}
-            - name: EMAIL_VERIFICATION_ENABLED
-              value: {{ .Values.config.emailVerificationEnabled | quote }}
+            {{- /* App settings override the UI in v3, so only render the ones that are set */}}
+            {{- range $name, $value := dict
+              "ALLOW_USER_SIGNUPS" .Values.config.allowUserSignups
+              "APP_NAME" .Values.config.appName
+              "EMAILS_VERIFIED" .Values.config.emailsVerified
+              "EMAIL_LOGIN_NOTIFICATION_ENABLED" .Values.config.emailLoginNotificationEnabled
+              "EMAIL_VERIFICATION" .Values.config.emailVerification
+              "SESSION_DURATION" .Values.config.sessionDuration
+            }}
+            {{- include "pocket-id.optionalEnv" (list $name $value) }}
+            {{- end }}
             - name: FILE_BACKEND
               {{- if .Values.config.s3.enabled }}
               value: "s3"
               {{- else }}
               value: {{ .Values.config.fileBackend | quote }}
               {{- end }}
-            - name: TRACING_ENABLED
-              value: {{ .Values.config.tracingEnabled | quote }}
-            - name: METRICS_ENABLED
-              value: {{ .Values.config.metricsEnabled | quote }}
-            {{- if .Values.config.otelMetricsExporter }}
+            {{- if .Values.config.tracingEnabled }}
+            - name: OTEL_TRACES_EXPORTER
+              value: "otlp"
+            {{- end }}
+            {{- if .Values.config.metricsEnabled }}
             - name: OTEL_METRICS_EXPORTER
-              value: {{ .Values.config.otelMetricsExporter | quote }}
+              value: {{ .Values.config.otelMetricsExporter | default "otlp" | quote }}
             - name: OTEL_EXPORTER_PROMETHEUS_HOST
               value: {{ .Values.config.prometheusHost | quote }}
             - name: OTEL_EXPORTER_PROMETHEUS_PORT
@@ -111,6 +109,8 @@ spec:
                   key: {{ .Values.secret.staticApiKeyKey }}
                   optional: true
             {{- if .Values.config.smtp.enabled }}
+            - name: SMTP_ENABLED
+              value: "true"
             - name: SMTP_HOST
               value: {{ .Values.config.smtp.host | quote }}
             - name: SMTP_PORT
@@ -119,10 +119,8 @@ spec:
               value: {{ .Values.config.smtp.from | quote }}
             - name: SMTP_USER
               value: {{ .Values.config.smtp.user | quote }}
-            - name: SMTP_TLS
-              value: {{ .Values.config.smtp.tls | quote }}
-            - name: SMTP_SKIP_CERT_VERIFY
-              value: {{ .Values.config.smtp.skipCertVerify | quote }}
+            {{- include "pocket-id.optionalEnv" (list "SMTP_TLS" .Values.config.smtp.tls) }}
+            {{- include "pocket-id.optionalEnv" (list "SMTP_SKIP_CERT_VERIFY" .Values.config.smtp.skipCertVerify) }}
             - name: SMTP_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -139,8 +137,7 @@ spec:
               value: {{ .Values.config.ldap.bindDn | quote }}
             - name: LDAP_BASE
               value: {{ .Values.config.ldap.base | quote }}
-            - name: LDAP_SOFT_DELETE_USERS
-              value: {{ .Values.config.ldap.softDeleteUsers | quote }}
+            {{- include "pocket-id.optionalEnv" (list "LDAP_SOFT_DELETE_USERS" .Values.config.ldap.softDeleteUsers) }}
             - name: LDAP_BIND_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -196,6 +193,8 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /app/data
+            - name: cache
+              mountPath: /app/cache
             - name: tmp
               mountPath: /tmp
             {{- with .Values.volumeMounts }}
@@ -209,6 +208,8 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        - name: cache
+          emptyDir: {}
         - name: tmp
           emptyDir: {}
         {{- with .Values.volumes }}
